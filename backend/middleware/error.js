@@ -1,0 +1,1 @@
+export function errorHandler(err,req,res,next){console.error(err);res.status(err.status||500).json({error:err.code==='23505'?'That value already exists':err.message||'Server error'})}
