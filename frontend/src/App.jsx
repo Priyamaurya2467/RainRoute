@@ -413,26 +413,25 @@ function Dashboard() {
 // ADMIN DASHBOARD
 // ======================================
 
+
 function Admin() {
   const [data, setData] = useState(null);
   const [users, setUsers] = useState([]);
+  const [reports, setReports] = useState([]);
   const [error, setError] = useState('');
+  const [busyId, setBusyId] = useState(null);
 
   async function load() {
     try {
-      const [overview, userData] = await Promise.all([
+      const [overview, userData, reportData] = await Promise.all([
         api('/admin/overview'),
-        api('/admin/users')
+        api('/admin/users'),
+        api('/reports')
       ]);
 
       setData(overview);
-
-      setUsers(
-        Array.isArray(userData)
-          ? userData
-          : userData.users || []
-      );
-
+      setUsers(Array.isArray(userData) ? userData : []);
+      setReports(Array.isArray(reportData) ? reportData : []);
       setError('');
     } catch (err) {
       setError(err.message);
@@ -458,6 +457,24 @@ function Admin() {
     }
   }
 
+  async function changeStatus(report, status) {
+    setBusyId(report.id);
+    setError('');
+
+    try {
+      await api('/admin/reports/' + report.id + '/status', {
+        method: 'PATCH',
+        body: JSON.stringify({ status })
+      });
+
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
     <Shell>
       <h1>Admin dashboard</h1>
@@ -474,6 +491,57 @@ function Admin() {
           ))}
         </div>
       )}
+
+      <div className="panel">
+        <h2>Manage reports</h2>
+
+        {reports.map(report => (
+          <article key={report.id}>
+            <h3>{report.title}</h3>
+
+            <p>{report.location_name}</p>
+            <p>{report.description}</p>
+
+            <p>
+              Severity: {report.severity}
+              {' · '}
+              Status: <strong>{report.status}</strong>
+            </p>
+
+            {report.status === 'Reported' && (
+              <button
+                className="btn small"
+                disabled={busyId === report.id}
+                onClick={() => changeStatus(report, 'Verified')}
+              >
+                {busyId === report.id ? 'Updating...' : 'Verify'}
+              </button>
+            )}
+
+            {report.status === 'Verified' && (
+              <button
+                className="btn small"
+                disabled={busyId === report.id}
+                onClick={() => changeStatus(report, 'Resolved')}
+              >
+                {busyId === report.id
+                  ? 'Updating...'
+                  : 'Mark as Resolved'}
+              </button>
+            )}
+
+            {report.status === 'Resolved' && (
+              <p>Issue resolved successfully.</p>
+            )}
+
+            <hr />
+          </article>
+        ))}
+
+        {reports.length === 0 && (
+          <p>No reports submitted yet.</p>
+        )}
+      </div>
 
       <div className="panel">
         <h2>Manage users</h2>
@@ -494,13 +562,12 @@ function Admin() {
           </p>
         ))}
 
-        {users.length === 0 && (
-          <p>No users found.</p>
-        )}
+        {users.length === 0 && <p>No users found.</p>}
       </div>
     </Shell>
   );
 }
+
 
 // ======================================
 // CREATE REPORT

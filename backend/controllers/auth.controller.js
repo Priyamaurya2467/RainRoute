@@ -4,7 +4,24 @@ import jwt from 'jsonwebtoken';
 import { users } from '../data/store.js';
 
 // Temporary user storage (no database)
+// Create admin account for demo
+const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+const adminPassword = process.env.ADMIN_PASSWORD;
+console.log('ADMIN EMAIL:', adminEmail);
+console.log('ADMIN PASSWORD EXISTS:', !!adminPassword);
+console.log('ADMIN USERS:', users.map(u => u.email));
+if (adminEmail && adminPassword && !users.some(u => u.email === adminEmail)) {
+  users.push({
+    id: Date.now(),
+    name: 'RainRoute Admin',
+    email: adminEmail,
+    password_hash: await bcrypt.hash(adminPassword, 10),
+    role: 'admin',
+    active: true
+  });
 
+  console.log('Admin account created successfully');
+}
 
 function createToken(user) {
   return jwt.sign(

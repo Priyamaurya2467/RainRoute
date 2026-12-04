@@ -11,4 +11,7 @@ r.get('/overview', c.overview);
 r.get('/users', c.usersList);
 r.patch('/users/:id', c.setUser);
 
+// Update report status
+r.patch('/reports/:id/status', c.updateReportStatus);
+
 export default r;

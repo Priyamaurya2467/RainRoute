@@ -40,3 +40,51 @@ export async function setUser(req, res) {
     active: user.active
   });
 }
+
+
+import { users, reports } from '../data/store.js';
+
+// Add this function to your existing controller
+export async function updateReportStatus(req, res) {
+  const { status } = req.body;
+
+  if (!['Verified', 'Resolved'].includes(status)) {
+    return res.status(400).json({
+      error: 'Invalid report status'
+    });
+  }
+
+  const report = reports.find(
+    r => r.id === Number(req.params.id)
+  );
+
+  if (!report) {
+    return res.status(404).json({
+      error: 'Report not found'
+    });
+  }
+
+  if (report.status === 'Resolved') {
+    return res.status(400).json({
+      error: 'This report is already resolved'
+    });
+  }
+
+  if (
+    (status === 'Verified' && report.status !== 'Reported') ||
+    (status === 'Resolved' && report.status !== 'Verified')
+  ) {
+    return res.status(400).json({
+      error: 'Invalid status transition'
+    });
+  }
+
+  report.status = status;
+  report.updated_at = new Date().toISOString();
+
+  res.json({
+    message: 'Report status updated',
+    report
+  });
+}
+
