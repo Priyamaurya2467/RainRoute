@@ -1,9 +1,10 @@
 
 import jwt from 'jsonwebtoken';
 
+const JWT_SECRET = process.env.JWT_SECRET || 'rainroute-secret';
+
 export function auth(req, res, next) {
   const authorization = req.headers.authorization || '';
-
   const match = authorization.match(/^Bearer\s+(.+)$/i);
 
   if (!match) {
@@ -13,22 +14,12 @@ export function auth(req, res, next) {
   }
 
   try {
-    if (!process.env.JWT_SECRET) {
-      throw new Error('JWT_SECRET is missing');
-    }
-
-    const decoded = jwt.verify(
-      match[1].trim(),
-      process.env.JWT_SECRET
-    );
+    const decoded = jwt.verify(match[1].trim(), JWT_SECRET);
 
     req.user = decoded;
-
     next();
 
   } catch (error) {
-    console.error('TOKEN VERIFICATION ERROR:', error.message);
-
     return res.status(401).json({
       error: 'Invalid or expired token'
     });

@@ -1,1 +1,42 @@
-import {pool} from '../config/db.js';export async function overview(req,res){const q=await pool.query("SELECT (SELECT count(*) FROM users)::int users,(SELECT count(*) FROM road_reports)::int reports,(SELECT count(*) FROM road_reports WHERE status='Reported')::int pending,(SELECT count(*) FROM road_reports WHERE status='Verified')::int verified,(SELECT count(*) FROM road_reports WHERE status='Resolved')::int resolved");res.json(q.rows[0])}export async function users(req,res){res.json((await pool.query('SELECT id,name,email,role,active FROM users ORDER BY id DESC')).rows)}export async function setUser(req,res){const q=await pool.query("UPDATE users SET active=$1 WHERE id=$2 AND role<>'admin' RETURNING id,name,email,active",[!!req.body.active,req.params.id]);if(!q.rowCount)return res.status(404).json({error:'User not found'});res.json(q.rows[0])}
+
+import { users, reports } from '../data/store.js';
+
+// ADMIN DASHBOARD
+export async function overview(req, res) {
+  res.json({
+    users: users.length,
+    reports: reports.length,
+    pending: reports.filter(r => r.status === 'Reported').length,
+    verified: reports.filter(r => r.status === 'Verified').length,
+    resolved: reports.filter(r => r.status === 'Resolved').length
+  });
+}
+
+// GET ALL USERS
+export async function usersList(req, res) {
+  res.json(
+    users.map(({ id, name, email, role, active }) => ({
+      id, name, email, role, active
+    }))
+  );
+}
+
+// ACTIVATE / DEACTIVATE USER
+export async function setUser(req, res) {
+  const user = users.find(
+    u => u.id === Number(req.params.id) && u.role !== 'admin'
+  );
+
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+
+  user.active = !!req.body.active;
+
+  res.json({
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    active: user.active
+  });
+}

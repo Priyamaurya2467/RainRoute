@@ -1,314 +1,182 @@
 
-import { pool } from '../config/db.js';
+import { reports } from '../data/store.js';
 
-// GET ALL REPORTS (Public)
+// GET ALL REPORTS
 export async function list(req, res) {
-  try {
-    const values = [];
-    const conditions = [];
+  let result = [...reports];
 
-    if (req.query.q) {
-      values.push(`%${req.query.q}%`);
-      conditions.push(
-        `(r.location_name ILIKE $${values.length} OR r.title ILIKE $${values.length})`
-      );
-    }
-
-    if (req.query.severity) {
-      values.push(req.query.severity);
-      conditions.push(`r.severity = $${values.length}`);
-    }
-
-    if (req.query.status) {
-      values.push(req.query.status);
-      conditions.push(`r.status = $${values.length}`);
-    }
-
-    const query = `
-      SELECT r.*, u.name AS reporter
-      FROM road_reports r
-      JOIN users u ON u.id = r.user_id
-      ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
-      ORDER BY r.created_at ${req.query.sort === 'oldest' ? 'ASC' : 'DESC'}
-    `;
-
-    const result = await pool.query(query, values);
-    res.json(result.rows);
-
-  } catch (error) {
-    console.error('LIST REPORTS ERROR:', error);
-    res.status(500).json({ error: 'Unable to fetch reports' });
+  if (req.query.q) {
+    const q = req.query.q.toLowerCase();
+    result = result.filter(r =>
+      r.title.toLowerCase().includes(q) ||
+      r.location_name.toLowerCase().includes(q)
+    );
   }
+
+  if (req.query.severity) {
+    result = result.filter(r => r.severity === req.query.severity);
+  }
+
+  if (req.query.status) {
+    result = result.filter(r => r.status === req.query.status);
+  }
+
+  result.sort((a, b) =>
+    req.query.sort === 'oldest'
+      ? new Date(a.created_at) - new Date(b.created_at)
+      : new Date(b.created_at) - new Date(a.created_at)
+  );
+
+  res.json(result);
 }
 
-
-// GET SINGLE REPORT (Public)
+// GET SINGLE REPORT
 export async function detail(req, res) {
-  try {
-    const result = await pool.query(
-      `SELECT r.*, u.name AS reporter
-       FROM road_reports r
-       JOIN users u ON u.id = r.user_id
-       WHERE r.id = $1`,
-      [req.params.id]
-    );
+  const report = reports.find(r => r.id === Number(req.params.id));
 
-    if (!result.rowCount) {
-      return res.status(404).json({ error: 'Report not found' });
-    }
-
-    res.json(result.rows[0]);
-
-  } catch (error) {
-    console.error('REPORT DETAIL ERROR:', error);
-    res.status(500).json({ error: 'Unable to fetch report' });
+  if (!report) {
+    return res.status(404).json({ error: 'Report not found' });
   }
+
+  res.json(report);
 }
 
-
-// CREATE REPORT (Protected)
+// CREATE REPORT
 export async function create(req, res) {
-  try {
-    const {
-      title,
-      description,
-      location_name,
-      severity,
-      latitude,
-      longitude
-    } = req.body;
+  const {
+    title, description, location_name,
+    severity, latitude, longitude
+  } = req.body;
 
-    if (
-      !title?.trim() ||
-      !description?.trim() ||
-      !location_name?.trim() ||
-      !['Low', 'Moderate', 'High', 'Severe'].includes(severity)
-    ) {
-      return res.status(400).json({
-        error: 'Please complete all required fields'
-      });
-    }
-
-    const lat =
-      latitude === '' || latitude == null
-        ? null
-        : Number(latitude);
-
-    const lng =
-      longitude === '' || longitude == null
-        ? null
-        : Number(longitude);
-
-    if (
-      (lat === null) !== (lng === null) ||
-      (lat !== null &&
-        (!Number.isFinite(lat) ||
-          lat < -90 ||
-          lat > 90 ||
-          lng < -180 ||
-          lng > 180))
-    ) {
-      return res.status(400).json({
-        error: 'Provide valid latitude and longitude together'
-      });
-    }
-
-    const imagePath = req.file
-      ? `/uploads/${req.file.filename}`
-      : null;
-
-    const result = await pool.query(
-      `INSERT INTO road_reports
-       (user_id, title, description, location_name, severity,
-        latitude, longitude, image_path)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-       RETURNING *`,
-      [
-        req.user.id,
-        title.trim(),
-        description.trim(),
-        location_name.trim(),
-        severity,
-        lat,
-        lng,
-        imagePath
-      ]
-    );
-
-    res.status(201).json(result.rows[0]);
-
-  } catch (error) {
-    console.error('CREATE REPORT ERROR:', error);
-    res.status(500).json({ error: 'Unable to create report' });
+  if (
+    !title?.trim() ||
+    !description?.trim() ||
+    !location_name?.trim() ||
+    !['Low', 'Moderate', 'High', 'Severe'].includes(severity)
+  ) {
+    return res.status(400).json({
+      error: 'Please complete all required fields'
+    });
   }
+
+  const lat = latitude === '' || latitude == null ? null : Number(latitude);
+  const lng = longitude === '' || longitude == null ? null : Number(longitude);
+
+  if (
+    (lat === null) !== (lng === null) ||
+    (lat !== null &&
+      (!Number.isFinite(lat) || lat < -90 || lat > 90 ||
+       lng < -180 || lng > 180))
+  ) {
+    return res.status(400).json({
+      error: 'Provide valid latitude and longitude together'
+    });
+  }
+
+  const user = req.user;
+
+  const report = {
+    id: Date.now(),
+    user_id: user.id,
+    reporter: user.name,
+    title: title.trim(),
+    description: description.trim(),
+    location_name: location_name.trim(),
+    severity,
+    status: 'Reported',
+    latitude: lat,
+    longitude: lng,
+    image_path: req.file ? `/uploads/${req.file.filename}` : null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  };
+
+  reports.push(report);
+
+  res.status(201).json(report);
 }
 
-
-// GET LOGGED-IN USER REPORTS
+// MY REPORTS
 export async function mine(req, res) {
-  try {
-    const result = await pool.query(
-      `SELECT *
-       FROM road_reports
-       WHERE user_id = $1
-       ORDER BY created_at DESC`,
-      [req.user.id]
-    );
-
-    res.json(result.rows);
-
-  } catch (error) {
-    console.error('MY REPORTS ERROR:', error);
-    res.status(500).json({ error: 'Unable to fetch your reports' });
-  }
+  const result = reports.filter(r => r.user_id === req.user.id);
+  res.json(result);
 }
 
-
-// USER DASHBOARD
+// DASHBOARD
 export async function dashboard(req, res) {
-  try {
-    const stats = await pool.query(
-      `SELECT
-         COUNT(*)::int AS total,
-         COUNT(*) FILTER (
-           WHERE status <> 'Resolved'
-         )::int AS active,
-         COUNT(*) FILTER (
-           WHERE status = 'Resolved'
-         )::int AS resolved
-       FROM road_reports
-       WHERE user_id = $1`,
-      [req.user.id]
-    );
+  const mine = reports.filter(r => r.user_id === req.user.id);
 
-    const recent = await pool.query(
-      `SELECT id, title, status
-       FROM road_reports
-       WHERE user_id = $1
-       ORDER BY created_at DESC
-       LIMIT 5`,
-      [req.user.id]
-    );
-
-    res.json({
-      stats: stats.rows[0],
-      recent: recent.rows
-    });
-
-  } catch (error) {
-    console.error('DASHBOARD ERROR:', error);
-    res.status(500).json({ error: 'Unable to load dashboard' });
-  }
+  res.json({
+    stats: {
+      total: mine.length,
+      active: mine.filter(r => r.status !== 'Resolved').length,
+      resolved: mine.filter(r => r.status === 'Resolved').length
+    },
+    recent: mine.slice()
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+      .slice(0, 5)
+      .map(r => ({
+        id: r.id,
+        title: r.title,
+        status: r.status
+      }))
+  });
 }
 
-
-// UPDATE REPORT (Only before review)
+// UPDATE REPORT
 export async function update(req, res) {
-  try {
-    const {
-      title,
-      description,
-      location_name,
-      severity
-    } = req.body;
+  const report = reports.find(r =>
+    r.id === Number(req.params.id) &&
+    r.user_id === req.user.id &&
+    r.status === 'Reported'
+  );
 
-    if (
-      severity &&
-      !['Low', 'Moderate', 'High', 'Severe'].includes(severity)
-    ) {
-      return res.status(400).json({ error: 'Invalid severity' });
-    }
-
-    const result = await pool.query(
-      `UPDATE road_reports
-       SET
-         title = COALESCE($1, title),
-         description = COALESCE($2, description),
-         location_name = COALESCE($3, location_name),
-         severity = COALESCE($4, severity),
-         updated_at = NOW()
-       WHERE id = $5
-         AND user_id = $6
-         AND status = 'Reported'
-       RETURNING *`,
-      [
-        title?.trim() || null,
-        description?.trim() || null,
-        location_name?.trim() || null,
-        severity || null,
-        req.params.id,
-        req.user.id
-      ]
-    );
-
-    if (!result.rowCount) {
-      return res.status(404).json({
-        error: 'Report not found, not yours, or locked after review'
-      });
-    }
-
-    res.json(result.rows[0]);
-
-  } catch (error) {
-    console.error('UPDATE REPORT ERROR:', error);
-    res.status(500).json({ error: 'Unable to update report' });
-  }
-}
-
-
-// DELETE REPORT (Only before review)
-export async function remove(req, res) {
-  try {
-    const result = await pool.query(
-      `DELETE FROM road_reports
-       WHERE id = $1
-         AND user_id = $2
-         AND status = 'Reported'
-       RETURNING id`,
-      [req.params.id, req.user.id]
-    );
-
-    if (!result.rowCount) {
-      return res.status(404).json({
-        error: 'Report not found, not yours, or locked after review'
-      });
-    }
-
-    res.json({ deleted: true });
-
-  } catch (error) {
-    console.error('DELETE REPORT ERROR:', error);
-    res.status(500).json({ error: 'Unable to delete report' });
-  }
-}
-
-// GET REPORTS FOR MAP
-export async function mapReports(req, res) {
-  try {
-    const result = await pool.query(
-      `SELECT
-         id,
-         title,
-         description,
-         location_name,
-         severity,
-         status,
-         latitude,
-         longitude,
-         image_path,
-         created_at
-       FROM road_reports
-       WHERE latitude IS NOT NULL
-         AND longitude IS NOT NULL
-       ORDER BY created_at DESC`
-    );
-
-    res.json(result.rows);
-
-  } catch (error) {
-    console.error('MAP REPORTS ERROR:', error);
-    res.status(500).json({
-      error: 'Unable to fetch map reports'
+  if (!report) {
+    return res.status(404).json({
+      error: 'Report not found, not yours, or locked after review'
     });
   }
+
+  const { title, description, location_name, severity } = req.body;
+
+  if (severity && !['Low', 'Moderate', 'High', 'Severe'].includes(severity)) {
+    return res.status(400).json({ error: 'Invalid severity' });
+  }
+
+  if (title !== undefined) report.title = title.trim();
+  if (description !== undefined) report.description = description.trim();
+  if (location_name !== undefined) report.location_name = location_name.trim();
+  if (severity) report.severity = severity;
+
+  report.updated_at = new Date().toISOString();
+
+  res.json(report);
+}
+
+// DELETE REPORT
+export async function remove(req, res) {
+  const index = reports.findIndex(r =>
+    r.id === Number(req.params.id) &&
+    r.user_id === req.user.id &&
+    r.status === 'Reported'
+  );
+
+  if (index === -1) {
+    return res.status(404).json({
+      error: 'Report not found, not yours, or locked after review'
+    });
+  }
+
+  reports.splice(index, 1);
+
+  res.json({ deleted: true });
+}
+
+// MAP REPORTS
+export async function mapReports(req, res) {
+  const result = reports.filter(r =>
+    r.latitude !== null && r.longitude !== null
+  );
+
+  res.json(result);
 }

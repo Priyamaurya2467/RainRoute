@@ -1,16 +1,15 @@
 
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
-import { pool } from '../config/db.js';
+import { users } from '../data/store.js';
+
+// Temporary user storage (no database)
+
 
 function createToken(user) {
-  if (!process.env.JWT_SECRET) {
-    throw new Error('JWT_SECRET is missing in .env');
-  }
-
   return jwt.sign(
     { id: user.id, role: user.role },
-    process.env.JWT_SECRET,
+    process.env.JWT_SECRET || 'rainroute-secret',
     { expiresIn: '7d' }
   );
 }
@@ -22,58 +21,41 @@ export async function register(req, res) {
     const email = req.body.email?.trim().toLowerCase();
     const password = req.body.password;
 
-    if (
-      !name ||
-      !/^\S+@\S+\.\S+$/.test(email || '') ||
-      typeof password !== 'string' ||
-      password.length < 8
-    ) {
-      return res.status(400).json({
-        error: 'Enter a valid name, email and password (8+ characters)'
-      });
+    if (!name || !/^\S+@\S+\.\S+$/.test(email || '') ||
+        typeof password !== 'string' || password.length < 8) {
+      return res.status(400).json({ error: 'Enter valid details. Password must be 8+ characters.' });
     }
 
-    const existing = await pool.query(
-      'SELECT id FROM users WHERE email = $1',
-      [email]
-    );
+    const existing = users.find(user => user.email === email);
 
-    if (existing.rowCount > 0) {
-      return res.status(409).json({
-        error: 'Email is already registered. Please login.'
-      });
+    if (existing) {
+      return res.status(409).json({ error: 'Email already registered' });
     }
 
-    const passwordHash = await bcrypt.hash(password, 12);
+    const passwordHash = await bcrypt.hash(password, 10);
 
-    const result = await pool.query(
-      `INSERT INTO users (name, email, password_hash)
-       VALUES ($1, $2, $3)
-       RETURNING id, name, email, role`,
-      [name, email, passwordHash]
-    );
+    const user = {
+      id: Date.now(),
+      name,
+      email,
+      password_hash: passwordHash,
+      role: 'user',
+      active: true
+    };
 
-    const user = result.rows[0];
+    users.push(user);
+
     const token = createToken(user);
 
-    return res.status(201).json({
+    res.status(201).json({
       message: 'Registration successful',
-      user,
+      user: { id: user.id, name, email, role: user.role },
       token
     });
 
   } catch (error) {
-    console.error('REGISTER ERROR:', error);
-
-    if (error.code === '23505') {
-      return res.status(409).json({
-        error: 'Email is already registered'
-      });
-    }
-
-    return res.status(500).json({
-      error: 'Registration failed. Check backend terminal.'
-    });
+    console.error(error);
+    res.status(500).json({ error: 'Registration failed' });
   }
 }
 
@@ -83,95 +65,47 @@ export async function login(req, res) {
     const email = req.body.email?.trim().toLowerCase();
     const password = req.body.password;
 
-    if (
-      !email ||
-      typeof password !== 'string' ||
-      !password
-    ) {
-      return res.status(400).json({
-        error: 'Email and password are required'
-      });
+    const user = users.find(user => user.email === email);
+
+    if (!user || !(await bcrypt.compare(password || '', user.password_hash))) {
+      return res.status(401).json({ error: 'Invalid email or password' });
     }
 
-    const result = await pool.query(
-      `SELECT id, name, email, password_hash, role, active
-       FROM users
-       WHERE email = $1`,
-      [email]
-    );
-
-    const userRecord = result.rows[0];
-
-    if (!userRecord) {
-      return res.status(401).json({
-        error: 'Invalid email or password'
-      });
+    if (!user.active) {
+      return res.status(403).json({ error: 'Account deactivated' });
     }
-
-    const passwordMatches = await bcrypt.compare(
-      password,
-      userRecord.password_hash
-    );
-
-    if (!passwordMatches) {
-      return res.status(401).json({
-        error: 'Invalid email or password'
-      });
-    }
-
-    if (!userRecord.active) {
-      return res.status(403).json({
-        error: 'Your account is deactivated'
-      });
-    }
-
-    const user = {
-      id: userRecord.id,
-      name: userRecord.name,
-      email: userRecord.email,
-      role: userRecord.role
-    };
 
     const token = createToken(user);
 
-    return res.status(200).json({
+    res.json({
       message: 'Login successful',
-      user,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role
+      },
       token
     });
 
   } catch (error) {
-    console.error('LOGIN ERROR:', error);
-
-    return res.status(500).json({
-      error: 'Login failed. Check backend terminal.'
-    });
+    console.error(error);
+    res.status(500).json({ error: 'Login failed' });
   }
 }
 
 // CURRENT USER
 export async function me(req, res) {
-  try {
-    const result = await pool.query(
-      `SELECT id, name, email, role
-       FROM users
-       WHERE id = $1`,
-      [req.user.id]
-    );
+  const user = users.find(user => user.id === req.user.id);
 
-    if (!result.rowCount) {
-      return res.status(404).json({
-        error: 'User not found'
-      });
-    }
-
-    return res.json(result.rows[0]);
-
-  } catch (error) {
-    console.error('ME ERROR:', error);
-
-    return res.status(500).json({
-      error: 'Unable to fetch user'
-    });
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
   }
+
+  res.json({
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role
+  });
 }
