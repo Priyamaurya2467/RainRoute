@@ -25,7 +25,7 @@ import {
 } from 'react-leaflet';
 
 import 'leaflet/dist/leaflet.css';
-import './App.css';
+import "./style.css";
 
 // ======================================
 // AUTH CONTEXT
